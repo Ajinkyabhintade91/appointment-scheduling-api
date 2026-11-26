@@ -13,7 +13,11 @@ import tempfile
 from datetime import UTC, datetime, timedelta
 
 _tmpdir = tempfile.mkdtemp(prefix="appointment-api-tests-")
-os.environ["DATABASE_URL"] = f"sqlite:///{pathlib.Path(_tmpdir, 'test.db').as_posix()}"
+# SQLite by default. Set TEST_DATABASE_URL to run the same suite against
+# PostgreSQL, e.g. postgresql+psycopg://postgres:postgres@localhost:55432/test
+os.environ["DATABASE_URL"] = os.environ.get(
+    "TEST_DATABASE_URL", f"sqlite:///{pathlib.Path(_tmpdir, 'test.db').as_posix()}"
+)
 # At least 32 bytes, so tests exercise a key length the algorithm actually
 # permits rather than emitting an InsecureKeyLengthWarning on every call.
 os.environ["JWT_SECRET"] = "test-secret-that-is-long-enough-for-hs256-abcdef"

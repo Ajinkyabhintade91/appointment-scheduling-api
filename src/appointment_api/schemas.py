@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, time
+from datetime import UTC, datetime, time
 from typing import Generic, TypeVar
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -10,6 +10,16 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from .models import AppointmentStatus, Role
 
 T = TypeVar("T")
+
+
+class _NormalizedEmail(BaseModel):
+    """Mixin: addresses are compared case-insensitively in practice, so store
+    them lowercased - otherwise 'A@x.com' and 'a@x.com' become two accounts."""
+
+    @field_validator("email", mode="before", check_fields=False)
+    @classmethod
+    def normalize_email(cls, v):
+        return v.strip().lower() if isinstance(v, str) else v
 
 
 class Page(BaseModel, Generic[T]):
@@ -23,7 +33,7 @@ class Page(BaseModel, Generic[T]):
 
 # --- users / auth -----------------------------------------------------------
 
-class UserCreate(BaseModel):
+class UserCreate(_NormalizedEmail):
     email: EmailStr
     password: str = Field(min_length=8, max_length=72)
     full_name: str = Field(min_length=1, max_length=255)
@@ -39,14 +49,14 @@ class UserOut(BaseModel):
     role: Role
 
 
-class LoginRequest(BaseModel):
+class LoginRequest(_NormalizedEmail):
     email: EmailStr
     password: str
 
 
 class TokenOut(BaseModel):
     access_token: str
-    token_type: str = "bearer"
+    token_type: str = "bearer"  # noqa: S105 - OAuth token type, not a secret
 
 
 # --- services ---------------------------------------------------------------
@@ -62,6 +72,16 @@ class ServiceUpdate(BaseModel):
     duration_minutes: int | None = Field(default=None, gt=0, le=24 * 60)
     price_cents: int | None = Field(default=None, ge=0)
     is_active: bool | None = None
+
+    @field_validator("name", "duration_minutes", "price_cents", "is_active")
+    @classmethod
+    def reject_explicit_null(cls, v):
+        # Omitting a field leaves it unchanged; sending null would try to write
+        # NULL into a NOT NULL column. Validators don't run for omitted fields,
+        # so this only fires on an explicit null.
+        if v is None:
+            raise ValueError("may be omitted, but cannot be set to null")
+        return v
 
 
 class ServiceOut(BaseModel):
@@ -125,3 +145,10 @@ class AppointmentOut(BaseModel):
     status: AppointmentStatus
     notes: str | None
     cancellation_reason: str | None
+
+    @field_validator("start_at", "end_at")
+    @classmethod
+    def mark_as_utc(cls, v: datetime) -> datetime:
+        # Stored as naive UTC (see models.py). Attaching the zone means the JSON
+        # carries a trailing 'Z', so clients cannot misread it as local time.
+        return v.replace(tzinfo=UTC) if v.tzinfo is None else v.astimezone(UTC)

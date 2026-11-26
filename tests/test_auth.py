@@ -1,5 +1,6 @@
 """Registration, login, and token handling."""
 
+import pytest
 from conftest import auth_header, login, register
 
 from appointment_api.security import (
@@ -10,7 +11,6 @@ from appointment_api.security import (
     hash_password,
     verify_password,
 )
-import pytest
 
 
 def test_healthz(client):

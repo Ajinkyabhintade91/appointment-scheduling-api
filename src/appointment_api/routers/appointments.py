@@ -9,7 +9,6 @@ from ..config import settings
 from ..deps import CurrentUser, DbSession, PageParams
 from ..jobs import booking_confirmation, cancellation_notice, process_email_job
 from ..models import Appointment, AppointmentStatus, Service, User
-from ..schemas import AppointmentCancel, AppointmentCreate, AppointmentOut, Page
 from ..scheduling import (
     SchedulingError,
     to_naive_utc,
@@ -17,6 +16,7 @@ from ..scheduling import (
     validate_booking,
     validate_cancellation,
 )
+from ..schemas import AppointmentCancel, AppointmentCreate, AppointmentOut, Page
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
 
@@ -35,6 +35,16 @@ def book(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="service is not bookable"
         )
+    if service.provider_id == user.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="you cannot book your own service"
+        )
+
+    # Serialize bookings per provider. Without this, two simultaneous requests
+    # for the same slot can both pass the conflict check and both insert.
+    # On PostgreSQL this takes a row lock on the provider until commit; SQLite
+    # ignores FOR UPDATE, which is one reason PostgreSQL is the production target.
+    db.execute(select(User.id).where(User.id == service.provider_id).with_for_update())
 
     start_at = to_naive_utc(payload.start_at)
 

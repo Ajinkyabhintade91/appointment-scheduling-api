@@ -20,8 +20,8 @@ def test_book_within_availability(client, provider_setup, customer_token):
     assert response.status_code == 201, response.text
     body = response.json()
     assert body["status"] == "booked"
-    # A 60-minute service ends an hour after it starts.
-    assert body["end_at"] == (slot + timedelta(minutes=60)).isoformat()
+    # A 60-minute service ends an hour after it starts, reported in UTC.
+    assert body["end_at"] == (slot + timedelta(minutes=60)).isoformat() + "Z"
 
 
 def test_booking_in_the_past_rejected(client, provider_setup, customer_token):

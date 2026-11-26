@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from ..deps import CurrentUser, DbSession
 from ..models import User
@@ -13,13 +15,19 @@ from ..security import create_access_token, hash_password, verify_password
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def _email_taken(db: Session, email: str) -> bool:
+    return db.scalars(select(User).where(User.email == email)).first() is not None
+
+
+EMAIL_TAKEN = HTTPException(status_code=status.HTTP_409_CONFLICT, detail="email already registered")
+
+
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 def register(payload: UserCreate, db: DbSession) -> User:
-    existing = db.scalars(select(User).where(User.email == payload.email)).first()
-    if existing is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="email already registered"
-        )
+    # Fast path for the common case; the unique constraint below is the real
+    # guard when two requests race past this check together.
+    if _email_taken(db, payload.email):
+        raise EMAIL_TAKEN
 
     user = User(
         email=payload.email,
@@ -28,7 +36,11 @@ def register(payload: UserCreate, db: DbSession) -> User:
         role=payload.role,
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise EMAIL_TAKEN from None
     db.refresh(user)
     return user
 
